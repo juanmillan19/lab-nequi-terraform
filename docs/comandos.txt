@@ -1,0 +1,61 @@
+COMANDOS LAB NEQUI (CloudShell, us-east-1)
+
+# Ver la cuenta conectada
+aws sts get-caller-identity
+
+# Ir a la carpeta personal
+cd ~
+
+# Descomprimir el proyecto (reemplaza sin preguntar)
+unzip -o lab-nequi.zip
+
+# Entrar a la carpeta del proyecto
+cd ~/lab-nequi
+
+# Borrar el plan viejo
+rm -f plan.tfplan
+
+# Activar Terraform en la terminal
+export PATH=$HOME/bin:$PATH
+
+# Instalar Terraform 1.9.8 si no esta
+command -v terraform || (cd ~ && wget -q https://releases.hashicorp.com/terraform/1.9.8/terraform_1.9.8_linux_amd64.zip && unzip -o -q terraform_1.9.8_linux_amd64.zip && mkdir -p ~/bin && mv terraform ~/bin/ && echo 'export PATH=$HOME/bin:$PATH' >> ~/.bashrc)
+
+# Ver la version de Terraform
+terraform -version
+
+# Descargar el proveedor de AWS
+terraform init
+
+# Ver lo que se va a crear (13 recursos)
+terraform plan
+
+# Crear la infraestructura (escribir yes)
+terraform apply
+
+# Guardar la URL del nodo web
+WEB=$(terraform output -raw web_url)
+
+# Esperar hasta que la web y la API respondan
+until curl -s -f $WEB/health > /dev/null; do echo "esperando..."; sleep 20; done; echo "LISTO"
+
+# Probar la API (zona us-east-1b)
+curl $WEB/health; echo
+
+# Probar la cadena completa hasta la base de datos
+until curl -s -f $WEB/cuentas > /dev/null; do echo "esperando BD..."; sleep 20; done; curl $WEB/cuentas; echo
+
+# Ver instancias con zona, IP y hora de lanzamiento
+aws ec2 describe-instances --filters "Name=tag:Name,Values=lab-nequi-*" "Name=instance-state-name,Values=running" --query "Reservations[].Instances[].[Tags[?Key=='Name']|[0].Value,Placement.AvailabilityZone,PrivateIpAddress,LaunchTime]" --output table
+
+# Ver grupos de seguridad con puerto y origen
+aws ec2 describe-security-groups --filters "Name=group-name,Values=lab-nequi-*" --query "SecurityGroups[].[GroupName,IpPermissions[0].FromPort,IpPermissions[0].IpRanges[0].CidrIp,IpPermissions[0].UserIdGroupPairs[0].GroupId]" --output table
+
+# Ver subredes por zona
+aws ec2 describe-subnets --filters "Name=tag:Name,Values=lab-nequi-*" --query "Subnets[].[Tags[?Key=='Name']|[0].Value,CidrBlock,AvailabilityZone]" --output table
+
+# Destruir todo (escribir yes)
+terraform destroy
+
+# Confirmar que no quedo nada encendido
+aws ec2 describe-instances --filters "Name=tag:Name,Values=lab-nequi-*" --query "Reservations[].Instances[].State.Name" --output text
